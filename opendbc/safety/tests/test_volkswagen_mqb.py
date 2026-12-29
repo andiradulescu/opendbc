@@ -23,11 +23,22 @@ class TestVolkswagenMqbSafetyBase(common.CarSafetyTest, common.DriverTorqueSteer
 
   MAX_RATE_UP = 4
   MAX_RATE_DOWN = 10
-  MAX_TORQUE_LOOKUP = [0], [300]
+  MAX_TORQUE_LOOKUP = [0], [350]
+  TORQUE_SIGNAL_MAX = 511  # HCA_01_LM_Offset is a 9-bit magnitude
+  DRIVER_TORQUE_BASE = 300
   MAX_RT_DELTA = 75
 
   DRIVER_TORQUE_ALLOWANCE = 80
   DRIVER_TORQUE_FACTOR = 3
+
+  def test_driver_override_from_extended_torque(self):
+    for sign in (-1, 1):
+      for previous, allowed in ((350, 340), (310, 300), (300, 297)):
+        for extra in (0, 1):
+          self.safety.set_controls_allowed(True)
+          self._set_prev_torque(previous * sign)
+          self._reset_torque_driver_measurement(-(self.DRIVER_TORQUE_ALLOWANCE + 1) * sign)
+          self.assertEqual(self._tx(self._torque_cmd_msg((allowed + extra) * sign)), extra == 0)
 
   # Wheel speeds _esp_19_msg
   def _speed_msg(self, speed):

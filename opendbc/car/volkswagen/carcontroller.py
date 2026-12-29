@@ -106,7 +106,14 @@ class CarController(CarControllerBase):
       else:
         if CC.latActive:
           new_torque = int(round(actuators.torque * self.CCP.STEER_MAX))
-          apply_torque = apply_driver_steer_torque_limits(new_torque, self.apply_torque_last, CS.out.steeringTorque, self.CCP)
+          driver = CS.out.steeringTorque
+          limit = self.CCP.STEER_MAX
+          if self.CP.safetyConfigs[-1].safetyModel == structs.CarParams.SafetyModel.volkswagen:
+            # Opposing input beyond the allowance reduces assist from the stock baseline.
+            opposing = -driver if new_torque > 0 else driver
+            if opposing <= self.CCP.STEER_DRIVER_ALLOWANCE:
+              limit = self.CCP.MQB_TORQUE_LIMIT
+          apply_torque = apply_driver_steer_torque_limits(new_torque, self.apply_torque_last, driver, self.CCP, steer_max=limit)
 
         apply_torque = self.hca_mitigation.update(apply_torque, self.apply_torque_last)
         hca_enabled = apply_torque != 0
