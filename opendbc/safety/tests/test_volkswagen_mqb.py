@@ -60,6 +60,53 @@ class TestVolkswagenMqbSafetyBase(common.CarSafetyTest, common.DriverTorqueSteer
           elif frame == 12:
             self.assertEqual(output.torqueOutputCan, sign * 304)
 
+  def test_kodiaq_reversal_with_driver_input(self):
+    # Route 163, segment 9, 2026-12-29. Sample at HCA sends and halfway between sends.
+    # Driver torque (cNm), steering rate (deg/s), speed (m/s), requested torque (cNm).
+    samples = [
+      (-76, -130, 4.884, -350), (-79, -135, 4.882, -350),
+      (-82, -140, 4.880, -350), (-84, -145, 4.879, -350),
+      (-86, -145, 4.879, -350), (-90, -150, 4.880, -350),
+      (-94, -150, 4.885, -350), (-97, -155, 4.888, -350),
+      (-97, -165, 4.891, -350), (-100, -170, 4.895, -350),
+      (-102, -175, 4.898, -350), (-105, -185, 4.903, -350),
+      (-107, -190, 4.909, -350), (-107, -195, 4.915, -350),
+      (-107, -200, 4.921, -350), (-106, -205, 4.929, -182.39),
+      (-108, -205, 4.936, 175.79), (-108, -205, 4.941, 350),
+      (-108, -205, 4.946, 350), (-104, -205, 4.949, 350),
+      (-115, -190, 4.953, 0),
+    ]
+    # Same-direction driver input exceeds the allowance before the recorded ramp reaches -320.
+    expected = [-292, -296, -300, -300, -300, -300, -300, -300, -290, -280, 0]
+    ci = CarInterface(CarInterface.get_non_essential_params(CAR.SKODA_KODIAQ_MK1))
+    cs = ci.CS.update(ci.can_parsers)
+    ci.CS.out = cs.as_reader()
+    cc = CarControl.new_message()
+    parser = CANParser(self.DBC, [("HCA_01", 50)], 0)
+    ci.CC.apply_torque_last = -288
+    self._set_prev_torque(-288)
+    self.safety.set_controls_allowed(True)
+    for frame, (driver, rate, speed, request) in enumerate(samples):
+      cs.steeringTorque, cs.steeringRateDeg, cs.vEgo = driver, rate, speed
+      cs.steeringPressed = frame >= 2
+      cc.latActive = frame < len(samples) - 1
+      cc.actuators.torque = request / 300
+      now = int(frame * DT_CTRL * 1e9)
+      self.safety.set_timer(now // 1000)
+      self.assertTrue(self._rx(self._torque_driver_msg(driver)))
+      output, frames = ci.CC.update(cc.as_reader(), ci.CS, now)
+      hca = [msg for msg in frames if msg[0] == MSG_HCA_01 and msg[2] == 0]
+      self.assertEqual(len(hca), int(frame % 2 == 0))
+      if hca:
+        torque = expected[frame // 2]
+        self.assertEqual(output.torqueOutputCan, torque)
+        self.assertIn(MSG_HCA_01, parser.update((now, hca)))
+        msg = parser.vl["HCA_01"]
+        self.assertEqual(msg["HCA_01_LM_Offset"], abs(torque))
+        self.assertEqual(msg["HCA_01_LM_OffSign"], int(torque < 0))
+        self.assertEqual(msg["HCA_01_Sendestatus"], int(cc.latActive))
+        self.assertTrue(self._tx(common.make_msg(0, MSG_HCA_01, dat=hca[0][1])))
+
   def test_reversal_from_extended_torque(self):
     for sign in (-1, 1):
       ci = CarInterface(CarInterface.get_non_essential_params(CAR.SKODA_KODIAQ_MK1))
