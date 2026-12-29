@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import unittest
 import numpy as np
+from opendbc.can.parser import CANParser
 from opendbc.car import DT_CTRL
 from opendbc.car.structs import CarControl, CarParams
 import opendbc.safety.tests.common as common
@@ -64,17 +65,43 @@ class TestVolkswagenMqbSafetyBase(common.CarSafetyTest, common.DriverTorqueSteer
       ci = CarInterface(CarInterface.get_non_essential_params(CAR.SKODA_KODIAQ_MK1))
       ci.CS.out = ci.CS.update(ci.can_parsers).as_reader()
       cc = CarControl.new_message(latActive=True)
-      cc.actuators.torque = -sign * 350 / 300
-      ci.CC.apply_torque_last = sign * 350
+      parser = CANParser(self.DBC, [("HCA_01", 50)], 0)
       self.safety.set_controls_allowed(True)
       self._reset_torque_driver_measurement(0)
       self._set_prev_torque(sign * 350)
-      for frame in range(10):
-        output, frames = ci.CC.update(cc.as_reader(), ci.CS, int(frame * DT_CTRL * 1e9))
-        if frame % 2 == 0:
-          self.assertEqual(output.torqueOutputCan, sign * (340 - 10 * (frame // 2)))
-          data, = [data for addr, data, bus in frames if addr == MSG_HCA_01 and bus == 0]
-          self.assertTrue(self._tx(common.make_msg(0, MSG_HCA_01, dat=data)))
+      ci.CC.apply_torque_last = sign * 350
+      # HCA runs at 50 Hz. Withdraw by 10 per command to zero, then build by 4 in the opposite direction.
+      reversal = [*range(340, -1, -10), *range(-4, -350, -4), -350]
+      expected_commands = reversal + [-t for t in reversal]
+      ticks = 2 * len(reversal)
+      # Reverse instantly, then use the intermediate 100 Hz requests seen on route 163, segment 9.
+      demands = [-350] * (ticks - 1) + [-182, 176] + [350] * (ticks - 1)
+      for frame, demand in enumerate(demands):
+        cc.actuators.torque = sign * demand / 300
+        now = int(frame * DT_CTRL * 1e9)
+        output, frames = ci.CC.update(cc.as_reader(), ci.CS, now)
+        hca = [msg for msg in frames if msg[0] == MSG_HCA_01 and msg[2] == 0]
+        self.assertEqual(len(hca), int(frame % 2 == 0))
+        if not hca:
+          continue
+
+        expected = sign * expected_commands[frame // 2]
+        self.assertEqual(output.torqueOutputCan, expected)
+        self.assertIn(MSG_HCA_01, parser.update((now, hca)))
+        msg = parser.vl["HCA_01"]
+        self.assertEqual(msg["HCA_01_LM_Offset"], abs(expected))
+        self.assertEqual(msg["HCA_01_LM_OffSign"], int(expected < 0))
+        self.assertEqual(msg["HCA_01_Sendestatus"], int(expected != 0))
+        self.assertEqual(msg["HCA_01_Status_HCA"], 5 if expected else 3)
+        self.safety.set_timer(now // 1000)
+        self.assertTrue(self._tx(common.make_msg(0, MSG_HCA_01, dat=hca[0][1])))
+
+  def test_instant_torque_sign_flip_blocked(self):
+    for sign in (-1, 1):
+      self.safety.set_controls_allowed(True)
+      self._reset_torque_driver_measurement(0)
+      self._set_prev_torque(sign * 350)
+      self.assertFalse(self._tx(self._torque_cmd_msg(-sign * 350)))
 
   def test_driver_input_precedes_controller(self):
     for sign in (-1, 1):
