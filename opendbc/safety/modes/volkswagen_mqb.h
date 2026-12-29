@@ -123,8 +123,8 @@ static bool volkswagen_mqb_tx_hook(const CANPacket_t *msg) {
     const int stock_max = 300;  // 3.0 Nm stock HCA limit
     int max_torque = 350;  // 3.5 Nm extended HCA limit
     // Driver override starts from the stock 3.0 Nm even when extended assist is available.
-    const int opposing = (desired_torque > 0) ? -safety.torque_driver.max : safety.torque_driver.min;
-    if (opposing > allowance) {
+    const int driver_torque_max = safety_max_int(safety.torque_driver.max, -safety.torque_driver.min);
+    if (driver_torque_max > allowance) {
       // Allow the existing rate-limited wind-down from commands above 300.
       const int previous = (desired_torque > 0) ? safety.desired_torque_last : -safety.desired_torque_last;
       max_torque = safety_min_int(max_torque, safety_max_int(stock_max, previous - rate_down));

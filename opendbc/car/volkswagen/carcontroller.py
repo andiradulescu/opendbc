@@ -109,9 +109,8 @@ class CarController(CarControllerBase):
           driver = CS.out.steeringTorque
           limit = self.CCP.STEER_MAX
           if self.CP.safetyConfigs[-1].safetyModel == structs.CarParams.SafetyModel.volkswagen:
-            # Opposing input beyond the allowance reduces assist from the stock baseline.
-            opposing = -driver if new_torque > 0 else driver
-            if opposing <= self.CCP.STEER_DRIVER_ALLOWANCE:
+            # Only extend beyond stock while driver input is within the stock allowance.
+            if abs(driver) <= self.CCP.STEER_DRIVER_ALLOWANCE:
               limit = self.CCP.MQB_TORQUE_LIMIT
           apply_torque = apply_driver_steer_torque_limits(new_torque, self.apply_torque_last, driver, self.CCP, steer_max=limit)
 

@@ -40,6 +40,25 @@ class TestVolkswagenMqbSafetyBase(common.CarSafetyTest, common.DriverTorqueSteer
           self._reset_torque_driver_measurement(-(self.DRIVER_TORQUE_ALLOWANCE + 1) * sign)
           self.assertEqual(self._tx(self._torque_cmd_msg((allowed + extra) * sign)), extra == 0)
 
+  def test_driver_assist_disables_extended_torque(self):
+    for sign in (-1, 1):
+      self.safety.set_controls_allowed(True)
+      self._set_prev_torque(350 * sign)
+      self._reset_torque_driver_measurement(self.DRIVER_TORQUE_ALLOWANCE * sign)
+      self.assertTrue(self._tx(self._torque_cmd_msg(350 * sign)))
+
+      for extra in (0, 1):
+        self.safety.set_controls_allowed(True)
+        self._set_prev_torque(350 * sign)
+        self._reset_torque_driver_measurement((self.DRIVER_TORQUE_ALLOWANCE + 1) * sign)
+        self.assertEqual(self._tx(self._torque_cmd_msg((340 + extra) * sign)), extra == 0)
+
+      for extra in (0, 1):
+        self.safety.set_controls_allowed(True)
+        self._set_prev_torque(300 * sign)
+        self._reset_torque_driver_measurement((self.DRIVER_TORQUE_ALLOWANCE + 1) * sign)
+        self.assertEqual(self._tx(self._torque_cmd_msg((300 + extra) * sign)), extra == 0)
+
   # Wheel speeds _esp_19_msg
   def _speed_msg(self, speed):
     values = {"ESP_%s_Radgeschw_02" % s: speed for s in ["HL", "HR", "VL", "VR"]}
