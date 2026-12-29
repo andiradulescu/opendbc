@@ -58,6 +58,7 @@ class CarControllerParams:
   # based on safety requirements driven by lateral accel testing.
 
   STEER_MAX = 300                          # Max heading control assist torque 3.00 Nm
+  MQB_TORQUE_LIMIT = 350                   # 3.50 Nm at full extension
   STEER_DRIVER_MULTIPLIER = 3              # weight driver torque heavily
   STEER_DRIVER_FACTOR = 1                  # from dbc
 

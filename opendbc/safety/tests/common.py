@@ -245,6 +245,7 @@ class TorqueSteeringSafetyTestBase(SafetyTestBase, abc.ABC):
 
   MAX_RATE_UP = 0
   MAX_RATE_DOWN = 0
+  TORQUE_SIGNAL_MAX: int | None = None
   MAX_TORQUE_LOOKUP: tuple[list[float], list[int]] = ([0], [0])
   DYNAMIC_MAX_TORQUE = False
   MAX_RT_DELTA = 0
@@ -291,7 +292,11 @@ class TorqueSteeringSafetyTestBase(SafetyTestBase, abc.ABC):
       self._reset_speed_measurement(speed)
       max_torque = self._get_max_torque(speed)
       for enabled in [0, 1]:
-        for t in range(int(-max_torque * 1.5), int(max_torque * 1.5)):
+        sweep = int(max_torque * 1.5)
+        commands = range(-sweep, sweep)
+        if self.TORQUE_SIGNAL_MAX is not None:
+          commands = range(-self.TORQUE_SIGNAL_MAX, self.TORQUE_SIGNAL_MAX + 1)
+        for t in commands:
           self.safety.set_controls_allowed(enabled)
           self._set_prev_torque(t)
           if abs(t) > max_torque or (not enabled and abs(t) > 0):
@@ -440,6 +445,7 @@ class SteerRequestCutSafetyTest(TorqueSteeringSafetyTestBase, abc.ABC):
 
 class DriverTorqueSteeringSafetyTest(TorqueSteeringSafetyTestBase, abc.ABC):
 
+  DRIVER_TORQUE_BASE: int | None = None
   DRIVER_TORQUE_ALLOWANCE = 0
   DRIVER_TORQUE_FACTOR = 0
 
@@ -493,7 +499,7 @@ class DriverTorqueSteeringSafetyTest(TorqueSteeringSafetyTestBase, abc.ABC):
       for sign in [-1, 1]:
         # Ensure we wind down factor units for every unit above allowance
         driver_torque = (self.DRIVER_TORQUE_ALLOWANCE + 10) * sign
-        torque_desired = (max_torque - 10 * self.DRIVER_TORQUE_FACTOR) * sign
+        torque_desired = ((self.DRIVER_TORQUE_BASE or max_torque) - 10 * self.DRIVER_TORQUE_FACTOR) * sign
         delta = 1 * sign
         self._set_prev_torque(torque_desired)
         self._reset_torque_driver_measurement(-driver_torque)

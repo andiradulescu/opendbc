@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 import unittest
 import numpy as np
-from opendbc.car.structs import CarParams
+from opendbc.car import DT_CTRL
+from opendbc.car.structs import CarControl, CarParams
 import opendbc.safety.tests.common as common
-from opendbc.car.volkswagen.values import VolkswagenSafetyFlags
+from opendbc.car.volkswagen.interface import CarInterface
+from opendbc.car.volkswagen.values import CAR, VolkswagenSafetyFlags
 
 MAX_ACCEL = 2.0
 MIN_ACCEL = -3.5
@@ -23,11 +25,108 @@ class TestVolkswagenMqbSafetyBase(common.CarSafetyTest, common.DriverTorqueSteer
 
   MAX_RATE_UP = 4
   MAX_RATE_DOWN = 10
-  MAX_TORQUE_LOOKUP = [0], [300]
+  MAX_TORQUE_LOOKUP = [0], [350]
+  TORQUE_SIGNAL_MAX = 511  # HCA_01_LM_Offset is a 9-bit magnitude
+  DRIVER_TORQUE_BASE = 300
   MAX_RT_DELTA = 75
 
   DRIVER_TORQUE_ALLOWANCE = 80
   DRIVER_TORQUE_FACTOR = 3
+
+  def test_controller_driver_transition(self):
+    for sign in (-1, 1):
+      for driver in (-81, 81):
+        ci = CarInterface(CarInterface.get_non_essential_params(CAR.SKODA_KODIAQ_MK1))
+        cs = ci.CS.update(ci.can_parsers)
+        ci.CS.out = cs.as_reader()
+        cc = CarControl.new_message(latActive=True)
+        cc.actuators.torque = sign * 350 / 300
+        self.safety.set_controls_allowed(True)
+        self._reset_torque_driver_measurement(0)
+        self._set_prev_torque(350 * sign)
+        ci.CC.apply_torque_last = 350 * sign
+        # A queued command reaches Panda before card sees the intervention.
+        for frame in range(15):
+          sample = driver if frame < 12 else 0
+          self.assertTrue(self._rx(self._torque_driver_msg(sample)))
+          cs.steeringTorque = sample if frame else 0
+          output, frames = ci.CC.update(cc.as_reader(), ci.CS, int(frame * DT_CTRL * 1e9))
+          if frame % 2 == 0:
+            data, = [data for addr, data, bus in frames if addr == MSG_HCA_01 and bus == 0]
+            self.assertTrue(self._tx(common.make_msg(0, MSG_HCA_01, dat=data)))
+          if frame <= 10:
+            self.assertEqual(output.torqueOutputCan, sign * (350 - 10 * (frame // 2)))
+          elif frame == 12:
+            self.assertEqual(output.torqueOutputCan, sign * 304)
+
+  def test_reversal_from_extended_torque(self):
+    for sign in (-1, 1):
+      ci = CarInterface(CarInterface.get_non_essential_params(CAR.SKODA_KODIAQ_MK1))
+      ci.CS.out = ci.CS.update(ci.can_parsers).as_reader()
+      cc = CarControl.new_message(latActive=True)
+      cc.actuators.torque = -sign * 350 / 300
+      ci.CC.apply_torque_last = sign * 350
+      self.safety.set_controls_allowed(True)
+      self._reset_torque_driver_measurement(0)
+      self._set_prev_torque(sign * 350)
+      for frame in range(10):
+        output, frames = ci.CC.update(cc.as_reader(), ci.CS, int(frame * DT_CTRL * 1e9))
+        if frame % 2 == 0:
+          self.assertEqual(output.torqueOutputCan, sign * (340 - 10 * (frame // 2)))
+          data, = [data for addr, data, bus in frames if addr == MSG_HCA_01 and bus == 0]
+          self.assertTrue(self._tx(common.make_msg(0, MSG_HCA_01, dat=data)))
+
+  def test_driver_input_precedes_controller(self):
+    for sign in (-1, 1):
+      for driver in (-81, 81):
+        self.safety.set_controls_allowed(True)
+        self._reset_torque_driver_measurement(0)
+        self._set_prev_torque(350 * sign)
+        # Panda can receive the driver sample before the controller receives it.
+        for _ in range(common.MAX_SAMPLE_VALS - 1):
+          self.assertTrue(self._rx(self._torque_driver_msg(driver)))
+          self.assertTrue(self._tx(self._torque_cmd_msg(350 * sign)))
+        self.assertTrue(self._rx(self._torque_driver_msg(driver)))
+        self.assertFalse(self._tx(self._torque_cmd_msg(350 * sign)))
+
+  def test_driver_intervention_and_release(self):
+    for sign in (-1, 1):
+      for driver in (-81, 81):
+        self.safety.set_controls_allowed(True)
+        self._set_prev_torque(350 * sign)
+        self._reset_torque_driver_measurement(driver)
+        for torque in range(340, 299, -10):
+          self.assertTrue(self._tx(self._torque_cmd_msg(torque * sign)))
+        self.assertTrue(self._rx(self._torque_driver_msg(0)))
+        self.assertTrue(self._tx(self._torque_cmd_msg(304 * sign)))
+
+  def test_driver_override_from_extended_torque(self):
+    for sign in (-1, 1):
+      for previous, allowed in ((350, 340), (310, 300), (300, 297)):
+        for extra in (0, 1):
+          self.safety.set_controls_allowed(True)
+          self._set_prev_torque(previous * sign)
+          self._reset_torque_driver_measurement(-(self.DRIVER_TORQUE_ALLOWANCE + 1) * sign)
+          self.assertEqual(self._tx(self._torque_cmd_msg((allowed + extra) * sign)), extra == 0)
+
+  def test_driver_assist_disables_extended_torque(self):
+    for sign in (-1, 1):
+      self.safety.set_controls_allowed(True)
+      self._set_prev_torque(350 * sign)
+      self._reset_torque_driver_measurement(self.DRIVER_TORQUE_ALLOWANCE * sign)
+      self.assertTrue(self._tx(self._torque_cmd_msg(350 * sign)))
+
+      for extra in (0, 1):
+        self.safety.set_controls_allowed(True)
+        self._set_prev_torque(350 * sign)
+        self._reset_torque_driver_measurement((self.DRIVER_TORQUE_ALLOWANCE + 1) * sign)
+        self.assertEqual(self._tx(self._torque_cmd_msg((340 + extra) * sign)), extra == 0)
+
+      for extra in (0, 1):
+        self.safety.set_controls_allowed(True)
+        self._set_prev_torque(300 * sign)
+        self._reset_torque_driver_measurement((self.DRIVER_TORQUE_ALLOWANCE + 1) * sign)
+        self.assertEqual(self._tx(self._torque_cmd_msg((300 + extra) * sign)), extra == 0)
 
   # Wheel speeds _esp_19_msg
   def _speed_msg(self, speed):

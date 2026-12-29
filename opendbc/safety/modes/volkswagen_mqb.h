@@ -104,12 +104,21 @@ static void volkswagen_mqb_rx_hook(const CANPacket_t *msg) {
 
 static bool volkswagen_mqb_tx_hook(const CANPacket_t *msg) {
   // lateral limits
+  const int allowance = 80;
+  const int rate_down = 10;
+  const int stock_max = 300;  // 3.0 Nm stock HCA limit
+  int max_torque = 350;       // 3.5 Nm requires EPS support
+  // Use the driver-limit sample window so a recent input can precede an in-flight command.
+  if ((safety.torque_driver.min > allowance) || (safety.torque_driver.max < -allowance)) {
+    const int previous = safety_max_int(safety.desired_torque_last, -safety.desired_torque_last);
+    max_torque = safety_min_int(max_torque, safety_max_int(stock_max, previous - rate_down));
+  }
   const TorqueSteeringLimits VOLKSWAGEN_MQB_STEERING_LIMITS = {
-    .max_torque = 300,             // 3.0 Nm (EPS side max of 3.0Nm with fault if violated)
+    .max_torque = max_torque,      // Stock EPS can fault above 3.0 Nm
     .max_rt_delta = 75,            // 4 max rate up * 50Hz send rate * 250000 RT interval / 1000000 = 50 ; 50 * 1.5 for safety pad = 75
     .max_rate_up = 4,              // 2.0 Nm/s RoC limit (EPS rack has own soft-limit of 5.0 Nm/s)
-    .max_rate_down = 10,           // 5.0 Nm/s RoC limit (EPS rack has own soft-limit of 5.0 Nm/s)
-    .driver_torque_allowance = 80,
+    .max_rate_down = rate_down,    // 5.0 Nm/s RoC limit (EPS rack has own soft-limit of 5.0 Nm/s)
+    .driver_torque_allowance = allowance,
     .driver_torque_multiplier = 3,
     .type = TorqueDriverLimited,
   };
