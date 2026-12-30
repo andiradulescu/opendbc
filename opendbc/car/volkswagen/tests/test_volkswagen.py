@@ -3,8 +3,9 @@ import re
 import unittest
 
 from opendbc.car import DT_CTRL
-from opendbc.car.structs import CarParams
+from opendbc.car.structs import CarControl, CarParams
 from opendbc.car.volkswagen.carcontroller import HCAMitigation
+from opendbc.car.volkswagen.interface import CarInterface
 from opendbc.car.volkswagen.values import CAR, CarControllerParams as CCP, WMI, match_fw_to_car_fuzzy
 from opendbc.car.volkswagen.fingerprints import FW_VERSIONS
 
@@ -30,6 +31,21 @@ class TestVolkswagenHCAMitigation(unittest.TestCase):
         assert hca_mitigation.update(actuator_value, actuator_value) == expected_torque, f"{frame=}"
 
 class TestVolkswagenPlatformConfigs(unittest.TestCase):
+  def test_torque_extension_only_on_mqb(self):
+    for platform in CAR:
+      cp = CarInterface.get_non_essential_params(platform)
+      if cp.steerControlType != CarParams.SteerControlType.torque:
+        continue
+      with self.subTest(platform=platform):
+        ci = CarInterface(cp)
+        ci.CS.out = ci.CS.update(ci.can_parsers).as_reader()
+        cc = CarControl.new_message(latActive=True)
+        cc.actuators.torque = 350 / 300
+        ci.CC.apply_torque_last = 300
+        output, _ = ci.CC.update(cc.as_reader(), ci.CS, 0)
+        expected = 304 if cp.safetyConfigs[-1].safetyModel == CarParams.SafetyModel.volkswagen else 300
+        self.assertEqual(output.torqueOutputCan, expected)
+
   def test_spare_part_fw_pattern(self):
     # Relied on for determining if a FW is likely VW
     for platform, ecus in FW_VERSIONS.items():
