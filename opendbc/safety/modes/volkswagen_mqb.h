@@ -108,8 +108,16 @@ static bool volkswagen_mqb_tx_hook(const CANPacket_t *msg) {
   const int rate_down = 10;
   const int stock_max = 300;  // 3.0 Nm stock HCA limit
   int max_torque = 350;       // 3.5 Nm requires EPS support
-  // Use the driver-limit sample window so a recent input can precede an in-flight command.
-  if ((safety.torque_driver.min > allowance) || (safety.torque_driver.max < -allowance)) {
+  // Allow in-flight commands until driver input exceeds the allowance for a full window, regardless of direction.
+  bool sustained_driver_input = true;
+  for (int i = 0; i < MAX_SAMPLE_VALS; i++) {
+    const int driver = safety.torque_driver.values[i];
+    if ((driver >= -allowance) && (driver <= allowance)) {
+      sustained_driver_input = false;
+      break;
+    }
+  }
+  if (sustained_driver_input) {
     const int previous = safety_max_int(safety.desired_torque_last, -safety.desired_torque_last);
     max_torque = safety_min_int(max_torque, safety_max_int(stock_max, previous - rate_down));
   }

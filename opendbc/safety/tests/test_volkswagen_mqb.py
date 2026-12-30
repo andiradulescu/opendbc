@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import itertools
 import unittest
 import numpy as np
 from opendbc.can.parser import CANParser
@@ -162,6 +163,32 @@ class TestVolkswagenMqbSafetyBase(common.CarSafetyTest, common.DriverTorqueSteer
           self.assertTrue(self._tx(self._torque_cmd_msg(350 * sign)))
         self.assertTrue(self._rx(self._torque_driver_msg(driver)))
         self.assertFalse(self._tx(self._torque_cmd_msg(350 * sign)))
+
+  def test_sustained_driver_input_across_sign_changes(self):
+    over = self.DRIVER_TORQUE_ALLOWANCE + 1
+    for samples in itertools.product((-over, over), repeat=common.MAX_SAMPLE_VALS):
+      for driver in samples:
+        self.assertTrue(self._rx(self._torque_driver_msg(driver)))
+      for sign in (-1, 1):
+        for previous, command, allowed in ((300, 304, False), (350, 350, False), (350, 340, True)):
+          self.safety.set_controls_allowed(True)
+          self._set_prev_torque(sign * previous)
+          self.assertEqual(self._tx(self._torque_cmd_msg(sign * command)), allowed, (samples, sign, previous, command))
+
+  def test_alternating_driver_input_and_release(self):
+    for sign in (-1, 1):
+      self.safety.set_controls_allowed(True)
+      self._reset_torque_driver_measurement(80 * sign)
+      self._set_prev_torque(350 * sign)
+      for i in range(common.MAX_SAMPLE_VALS - 1):
+        self.assertTrue(self._rx(self._torque_driver_msg(81 if i % 2 else -81)))
+        self.assertTrue(self._tx(self._torque_cmd_msg(350 * sign)))
+      for torque in range(340, 299, -10):
+        for driver in (81, -81):
+          self.assertTrue(self._rx(self._torque_driver_msg(driver)))
+        self.assertTrue(self._tx(self._torque_cmd_msg(torque * sign)))
+      self.assertTrue(self._rx(self._torque_driver_msg(-80 * sign)))
+      self.assertTrue(self._tx(self._torque_cmd_msg(304 * sign)))
 
   def test_driver_intervention_and_release(self):
     for sign in (-1, 1):
