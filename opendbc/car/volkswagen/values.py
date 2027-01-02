@@ -59,7 +59,7 @@ class CarControllerParams:
 
   STEER_MAX = 300                          # Max heading control assist torque 3.00 Nm
   STEER_MAX_EXTENDED = STEER_MAX
-  MQB_TORQUE_LIMIT = 350                   # 3.50 Nm at full extension
+  MQB_TORQUE_LIMIT = 500                   # 5.00 Nm at full extension
   STEER_DRIVER_MULTIPLIER = 3              # weight driver torque heavily
   STEER_DRIVER_FACTOR = 1                  # from dbc
 

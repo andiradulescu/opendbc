@@ -40,7 +40,7 @@ class TestVolkswagenPlatformConfigs(unittest.TestCase):
         ci = CarInterface(cp)
         ci.CS.out = ci.CS.update(ci.can_parsers).as_reader()
         cc = CarControl.new_message(latActive=True)
-        cc.actuators.torque = 350 / 300
+        cc.actuators.torque = 500 / 300
         ci.CC.apply_torque_last = 300
         output, _ = ci.CC.update(cc.as_reader(), ci.CS, 0)
         expected = 304 if cp.safetyConfigs[-1].safetyModel == CarParams.SafetyModel.volkswagen else 300
